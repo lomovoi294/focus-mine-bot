@@ -1,9 +1,9 @@
-# update
 import telebot
 import os
 import time
 import json
 import re
+import requests
 from telebot import types
 from flask import Flask, request
 from flask_cors import CORS
@@ -14,6 +14,7 @@ t = os.environ.get('BOT_TOKEN')
 turso_url = os.environ.get('TURSO_URL')
 turso_token = os.environ.get('TURSO_TOKEN')
 admin_id = int(os.environ.get('ADMIN_ID', 0))
+etherscan_key = os.environ.get('ETHERSCAN_API_KEY', '') # НОВОЕ
 
 bot = telebot.TeleBot(t, threaded=False)
 app = Flask(__name__)
@@ -25,23 +26,16 @@ def get_conn():
 
 def init_db():
     conn = get_conn()
-    conn.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, balance REAL, referrer_id INTEGER, is_banned INTEGER DEFAULT 0, last_daily INTEGER DEFAULT 0, boost_end_time INTEGER DEFAULT 0, last_income_time INTEGER DEFAULT 0, skin TEXT DEFAULT 'blue', nickname TEXT DEFAULT NULL, agreed INTEGER DEFAULT 0, last_claim_time INTEGER DEFAULT 0)")
-    try: conn.execute("ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN last_daily INTEGER DEFAULT 0")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN boost_end_time INTEGER DEFAULT 0")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN last_income_time INTEGER DEFAULT 0")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN skin TEXT DEFAULT 'blue'")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN nickname TEXT DEFAULT NULL")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN agreed INTEGER DEFAULT 0")
-    except: pass
-    try: conn.execute("ALTER TABLE users ADD COLUMN last_claim_time INTEGER DEFAULT 0")
-    except: pass
+    conn.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, balance REAL, referrer_id INTEGER, is_banned INTEGER DEFAULT 0, last_daily INTEGER DEFAULT 0, boost_end_time INTEGER DEFAULT 0, last_income_time INTEGER DEFAULT 0, skin TEXT DEFAULT 'blue', nickname TEXT DEFAULT NULL, agreed INTEGER DEFAULT 0, last_claim_time INTEGER DEFAULT 0, eth_wallet TEXT DEFAULT NULL, is_holder INTEGER DEFAULT 0)")
+    
+    # Безопасное добавление старых колонок
+    cols = ["is_banned INTEGER DEFAULT 0", "last_daily INTEGER DEFAULT 0", "boost_end_time INTEGER DEFAULT 0", 
+            "last_income_time INTEGER DEFAULT 0", "skin TEXT DEFAULT 'blue'", "nickname TEXT DEFAULT NULL", 
+            "agreed INTEGER DEFAULT 0", "last_claim_time INTEGER DEFAULT 0", "eth_wallet TEXT DEFAULT NULL", 
+            "is_holder INTEGER DEFAULT 0"]
+    for col in cols:
+        try: conn.execute(f"ALTER TABLE users ADD COLUMN {col}")
+        except: pass
     
     conn.execute("""CREATE TABLE IF NOT EXISTS withdrawals 
                     (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, wallet TEXT, status TEXT DEFAULT 'pending', timestamp INTEGER)""")
@@ -69,7 +63,7 @@ def add_user(user_id, referrer_id=None):
     conn = get_conn()
     cursor = conn.execute("SELECT * FROM users WHERE user_id = ?", [user_id])
     if not cursor.fetchone():
-        conn.execute("INSERT INTO users (user_id, balance, referrer_id, is_banned, last_daily, boost_end_time, last_income_time, skin, nickname, agreed, last_claim_time) VALUES (?, ?, ?, 0, 0, 0, 0, 'blue', NULL, 0, 0)", [user_id, 0, referrer_id])
+        conn.execute("INSERT INTO users (user_id, balance, referrer_id, is_banned, last_daily, boost_end_time, last_income_time, skin, nickname, agreed, last_claim_time, eth_wallet, is_holder) VALUES (?, ?, ?, 0, 0, 0, 0, 'blue', NULL, 0, 0, NULL, 0)", [user_id, 0, referrer_id])
         conn.commit()
     conn.close()
 
@@ -172,6 +166,19 @@ def set_last_claim_time(user_id, timestamp):
     conn.commit()
     conn.close()
 
+# НОВЫЕ ФУНКЦИИ ДЛЯ LADYS
+def save_ladys_wallet(user_id, wallet, is_holder):
+    conn = get_conn()
+    conn.execute("UPDATE users SET eth_wallet = ?, is_holder = ? WHERE user_id = ?", [wallet, int(is_holder), user_id])
+    conn.commit()
+    conn.close()
+
+def get_ladys_info(user_id):
+    row = get_user_data(user_id)
+    if not row: return None, False
+    # Индексы 11 - кошелек, 12 - статус
+    return row[11], row[12] == 1
+
 def get_top_players():
     conn = get_conn()
     cursor = conn.execute("SELECT user_id, balance, skin, nickname FROM users ORDER BY balance DESC LIMIT 10")
@@ -248,6 +255,10 @@ def get_main_menu(user_id):
     btn_withdraw = types.InlineKeyboardButton("💸 Вывод", callback_data="withdraw")
     btn_top = types.InlineKeyboardButton("🏆 Топ", callback_data="top")
     btn_invite = types.InlineKeyboardButton("🤝 Пригласить друга", callback_data="invite")
+    
+    # НОВАЯ КНОПКА LADYS
+    btn_ladys = types.InlineKeyboardButton("💎 LADYS Holder", callback_data="ladys_menu")
+
     btn_faq = types.InlineKeyboardButton("❓ Помощь (FAQ)", callback_data="faq")
     btn_support = types.InlineKeyboardButton("📩 Поддержка", callback_data="support")
     btn_legal = types.InlineKeyboardButton("⚖️ Правовая информация", callback_data="legal")
@@ -256,9 +267,76 @@ def get_main_menu(user_id):
     markup.add(btn_daily, btn_profile)
     markup.add(btn_shop, btn_withdraw)
     markup.add(btn_top, btn_invite)
+    markup.add(btn_ladys) # ДОБАВЛЕНО В МЕНЮ
     markup.add(btn_faq, btn_support)
     markup.add(btn_legal)
     return markup
+
+# --- НОВЫЙ РАЗДЕЛ LADYS ---
+@bot.callback_query_handler(func=lambda call: call.data == "ladys_menu")
+def callback_ladys_menu(call):
+    user_id = call.from_user.id
+    wallet, is_holder = get_ladys_info(user_id)
+    
+    status_text = "👑 Holder" if is_holder else "👤 Нет статуса"
+    wallet_text = wallet if wallet else "Не привязан"
+    
+    text = (
+        f"💎 Интеграция с LADYS\n"
+        f"➖➖➖➖➖➖➖➖➖➖\n"
+        f"Привяжи свой Ethereum-кошелек с токенами LADYS и получи статус **Holder**!\n\n"
+        f"Статус Holder дает:\n"
+        f"• Приоритет в будущих дропах\n"
+        f"• Эксклюзивные скины (скоро)\n\n"
+        f"Текущий кошелек: `{wallet_text}`\n"
+        f"Твой статус: {status_text}"
+    )
+    
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(types.InlineKeyboardButton("🔗 Привязать / Обновить кошелек", callback_data="bind_wallet_start"))
+    markup.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="back_to_menu"))
+    
+    bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup, parse_mode='Markdown')
+
+@bot.callback_query_handler(func=lambda call: call.data == "bind_wallet_start")
+def callback_bind_wallet_start(call):
+    msg = bot.send_message(call.message.chat.id, "Отправьте ваш Ethereum-кошелек (начинается с 0x...):")
+    bot.register_next_step_handler(msg, process_bind_wallet)
+
+def process_bind_wallet(message):
+    wallet = message.text.strip()
+    user_id = message.from_user.id
+    
+    if not wallet.startswith('0x') or len(wallet) != 42:
+        bot.reply_to(message, "❌ Неверный формат адреса. Попробуйте снова через меню.")
+        return
+        
+    if not etherscan_key:
+        bot.reply_to(message, "⚠️ Ошибка: Администратор еще не настроил API-ключ Etherscan.")
+        return
+        
+    bot.send_message(message.chat.id, "⏳ Проверяю баланс LADYS в блокчейне...")
+    
+    url = f"https://api.etherscan.io/api?module=account&action=tokenbalance&contractaddress=0x12970E6868f88f6557B76120662c1B3E50A646bf&address={wallet}&tag=latest&apikey={etherscan_key}"
+    
+    try:
+        r = requests.get(url).json()
+        balance = 0
+        if r['status'] == '1':
+            balance = int(r['result']) / (10 ** 18)
+            
+        is_holder = balance >= 10000000 # 10 млн LADYS
+        
+        save_ladys_wallet(user_id, wallet, is_holder)
+        
+        if is_holder:
+            bot.reply_to(message, f"✅ Кошелек привязан!\n💰 Баланс: {balance:,.0f} LADYS\n👑 Статус: **Holder**", parse_mode='Markdown')
+        else:
+            bot.reply_to(message, f"✅ Кошелек привязан!\n💰 Баланс: {balance:,.0f} LADYS\n👤 Статус: Обычный игрок.\nДля Holder нужно 10,000,000 LADYS.", parse_mode='Markdown')
+            
+    except Exception as e:
+        print(f"Ошибка LADYS: {e}")
+        bot.reply_to(message, "❌ Ошибка при запросе к блокчейну. Попробуйте позже.")
 
 # --- ПРАВОВАЯ ИНФОРМАЦИЯ ---
 @bot.callback_query_handler(func=lambda call: call.data == "legal")
@@ -414,7 +492,6 @@ def start(m):
     )
     bot.send_message(m.chat.id, text, reply_markup=get_main_menu(m.from_user.id))
 
-# (Остальные функции без изменений)
 @bot.callback_query_handler(func=lambda call: call.data == "profile")
 def callback_profile(call):
     user_id = call.from_user.id
@@ -426,6 +503,9 @@ def callback_profile(call):
     rank = get_rank(balance)
     skin_emoji = get_skin_emoji(get_skin(user_id))
     nick = get_nickname(user_id) or "Не задан"
+    wallet, is_holder = get_ladys_info(user_id)
+    
+    ladys_status = "👑 Holder" if is_holder else "Нет"
     
     text = (
         f"👤 Твой профиль {skin_emoji}\n"
@@ -436,6 +516,7 @@ def callback_profile(call):
         f"💰 Баланс: {balance:.1f} SFP\n"
         f"🤝 Друзей: {refs}\n"
         f"⚡️ Буст x2: {boost_status}\n"
+        f"💎 LADYS: {ladys_status}\n"
         f"➖➖➖➖➖➖➖➖➖➖"
     )
     markup = types.InlineKeyboardMarkup(row_width=1)
@@ -657,7 +738,7 @@ def process_withdraw_amount(m, wallet):
             text = (f"🔔 Заявка #{req_id}\n"
                     f"От: {nick} ({user_id})\n"
                     f"Сумма: {amount} SFP\n"
-                    f"К выплате (минус 10%): {payout:.1f} SFP\n"
+                    f"К получению (минус 10%): {payout:.1f} SFP\n"
                     f"Кошелек: {wallet}")
             markup = types.InlineKeyboardMarkup()
             markup.add(types.InlineKeyboardButton("✅ Выплачено", callback_data=f"approve_{req_id}"))
