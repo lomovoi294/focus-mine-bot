@@ -361,9 +361,10 @@ def callback_agree(call):
     rank = get_rank(balance)
     nick = get_nickname(user_id) or "Игрок"
     
-    text = (
+        text = (
         f"👋 Добро пожаловать в FocusMine!\n\n"
-        f"Твой фокус — твой заработок.\n\n"
+        f"Твой фокус — твой заработок. Удерживай внимание, майни SFP и приглашай друзей.\n"
+        f"💎 **Привяжи кошелек LADYS в меню и получи статус Holder!**\n\n"
         f"👤 Твой ник: {nick}\n"
         f"🏅 Твой ранг: {rank}\n"
         f"💰 Твой баланс: {balance:.1f} SFP"
