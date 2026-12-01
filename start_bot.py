@@ -369,7 +369,7 @@ def callback_agree(call):
         f"🏅 Твой ранг: {rank}\n"
         f"💰 Твой баланс: {balance:.1f} SFP"
     )
-    bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=get_main_menu(user_id))
+        bot.send_message(m.chat.id, text, reply_markup=get_main_menu(m.from_user.id), parse_mode='Markdown')
 
 @bot.message_handler(commands=['start'])
 def start(m):
