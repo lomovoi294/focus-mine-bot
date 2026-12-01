@@ -728,17 +728,34 @@ def process_withdraw_amount(m, wallet):
         if amount < 10000 or amount > get_balance(user_id):
             bot.send_message(m.chat.id, "❌ Неверная сумма. Минимум 10 000 SFP.")
             return
+        
+        # ПРОВЕРЯЕМ СТАТУС ХОЛДЕРА
+        wallet_ladys, is_holder = get_ladys_info(user_id)
+        
+        # Считаем комиссию
+        if is_holder:
+            fee_percent = 0.05 # 5% для Холдеров
+            fee_text = "5% (Скидка Holder)"
+        else:
+            fee_percent = 0.15 # 15% для обычных
+            fee_text = "15% (Стандартная)"
+            
+        fee = amount * fee_percent
+        payout = amount - fee
+        
         update_balance(user_id, -amount)
         req_id = create_withdrawal(user_id, amount, wallet)
-        fee = amount * 0.10
-        payout = amount - fee
-        bot.send_message(m.chat.id, f"✅ Заявка на {amount} SFP создана!\n(Комиссия 10%: {fee:.1f} SFP)\nК получению: {payout:.1f} SFP. Ожидай.")
+        
+        bot.send_message(m.chat.id, f"✅ Заявка на {amount} SFP создана!\n(Комиссия {fee_text}: {fee:.1f} SFP)\nК получению: {payout:.1f} SFP. Ожидай.")
+        
         if admin_id:
             nick = get_nickname(user_id) or f"ID: {user_id}"
+            holder_text = "👑 HOLDER" if is_holder else "👤 Обычный"
             text = (f"🔔 Заявка #{req_id}\n"
-                    f"От: {nick} ({user_id})\n"
+                    f"От: {nick} ({user_id}) [{holder_text}]\n"
                     f"Сумма: {amount} SFP\n"
-                    f"К получению (минус 10%): {payout:.1f} SFP\n"
+                    f"Комиссия: {fee_text} ({fee:.1f} SFP)\n"
+                    f"К выплате: {payout:.1f} SFP\n"
                     f"Кошелек: {wallet}")
             markup = types.InlineKeyboardMarkup()
             markup.add(types.InlineKeyboardButton("✅ Выплачено", callback_data=f"approve_{req_id}"))
