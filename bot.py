@@ -14,7 +14,7 @@ t = os.environ.get('BOT_TOKEN')
 turso_url = os.environ.get('TURSO_URL')
 turso_token = os.environ.get('TURSO_TOKEN')
 admin_id = int(os.environ.get('ADMIN_ID', 0))
-etherscan_key = os.environ.get('ETHERSCAN_API_KEY', '') # НОВОЕ
+etherscan_key = os.environ.get('ETHERSCAN_API_KEY', '')
 
 bot = telebot.TeleBot(t, threaded=False)
 app = Flask(__name__)
@@ -28,7 +28,6 @@ def init_db():
     conn = get_conn()
     conn.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY, balance REAL, referrer_id INTEGER, is_banned INTEGER DEFAULT 0, last_daily INTEGER DEFAULT 0, boost_end_time INTEGER DEFAULT 0, last_income_time INTEGER DEFAULT 0, skin TEXT DEFAULT 'blue', nickname TEXT DEFAULT NULL, agreed INTEGER DEFAULT 0, last_claim_time INTEGER DEFAULT 0, eth_wallet TEXT DEFAULT NULL, is_holder INTEGER DEFAULT 0)")
     
-    # Безопасное добавление старых колонок
     cols = ["is_banned INTEGER DEFAULT 0", "last_daily INTEGER DEFAULT 0", "boost_end_time INTEGER DEFAULT 0", 
             "last_income_time INTEGER DEFAULT 0", "skin TEXT DEFAULT 'blue'", "nickname TEXT DEFAULT NULL", 
             "agreed INTEGER DEFAULT 0", "last_claim_time INTEGER DEFAULT 0", "eth_wallet TEXT DEFAULT NULL", 
@@ -166,7 +165,6 @@ def set_last_claim_time(user_id, timestamp):
     conn.commit()
     conn.close()
 
-# НОВЫЕ ФУНКЦИИ ДЛЯ LADYS
 def save_ladys_wallet(user_id, wallet, is_holder):
     conn = get_conn()
     conn.execute("UPDATE users SET eth_wallet = ?, is_holder = ? WHERE user_id = ?", [wallet, int(is_holder), user_id])
@@ -176,7 +174,6 @@ def save_ladys_wallet(user_id, wallet, is_holder):
 def get_ladys_info(user_id):
     row = get_user_data(user_id)
     if not row: return None, False
-    # Индексы 11 - кошелек, 12 - статус
     return row[11], row[12] == 1
 
 def get_top_players():
@@ -255,10 +252,7 @@ def get_main_menu(user_id):
     btn_withdraw = types.InlineKeyboardButton("💸 Вывод", callback_data="withdraw")
     btn_top = types.InlineKeyboardButton("🏆 Топ", callback_data="top")
     btn_invite = types.InlineKeyboardButton("🤝 Пригласить друга", callback_data="invite")
-    
-    # НОВАЯ КНОПКА LADYS
     btn_ladys = types.InlineKeyboardButton("💎 LADYS Holder", callback_data="ladys_menu")
-
     btn_faq = types.InlineKeyboardButton("❓ Помощь (FAQ)", callback_data="faq")
     btn_support = types.InlineKeyboardButton("📩 Поддержка", callback_data="support")
     btn_legal = types.InlineKeyboardButton("⚖️ Правовая информация", callback_data="legal")
@@ -267,27 +261,27 @@ def get_main_menu(user_id):
     markup.add(btn_daily, btn_profile)
     markup.add(btn_shop, btn_withdraw)
     markup.add(btn_top, btn_invite)
-    markup.add(btn_ladys) # ДОБАВЛЕНО В МЕНЮ
+    markup.add(btn_ladys) 
     markup.add(btn_faq, btn_support)
     markup.add(btn_legal)
     return markup
 
-# --- НОВЫЙ РАЗДЕЛ LADYS ---
+# --- LADYS ---
 @bot.callback_query_handler(func=lambda call: call.data == "ladys_menu")
 def callback_ladys_menu(call):
     user_id = call.from_user.id
     wallet, is_holder = get_ladys_info(user_id)
     
     status_text = "👑 Holder" if is_holder else "👤 Нет статуса"
-    wallet_text = wallet if wallet else "Не привязан"
+    wallet_text = wallet if wallet and wallet != "STARS_PURCHASE" else ("Куплен за Stars" if wallet == "STARS_PURCHASE" else "Не привязан")
     
     text = (
         f"💎 Интеграция с LADYS\n"
         f"➖➖➖➖➖➖➖➖➖➖\n"
         f"Привяжи свой Ethereum-кошелек с токенами LADYS и получи статус **Holder**!\n\n"
         f"Статус Holder дает:\n"
-        f"• Приоритет в будущих дропах\n"
-        f"• Эксклюзивные скины (скоро)\n\n"
+        f"• Скидку 5% на комиссию при выводе\n"
+        f"• Приоритет в будущих дропах\n\n"
         f"Текущий кошелек: `{wallet_text}`\n"
         f"Твой статус: {status_text}"
     )
@@ -316,7 +310,6 @@ def process_bind_wallet(message):
         return
         
     bot.send_message(message.chat.id, "⏳ Проверяю баланс LADYS в блокчейне...")
-    
     url = f"https://api.etherscan.io/api?module=account&action=tokenbalance&contractaddress=0x12970E6868f88f6557B76120662c1B3E50A646bf&address={wallet}&tag=latest&apikey={etherscan_key}"
     
     try:
@@ -325,20 +318,18 @@ def process_bind_wallet(message):
         if r['status'] == '1':
             balance = int(r['result']) / (10 ** 18)
             
-        is_holder = balance >= 10000000 # 10 млн LADYS
-        
+        is_holder = balance >= 10000000 
         save_ladys_wallet(user_id, wallet, is_holder)
         
         if is_holder:
             bot.reply_to(message, f"✅ Кошелек привязан!\n💰 Баланс: {balance:,.0f} LADYS\n👑 Статус: **Holder**", parse_mode='Markdown')
         else:
             bot.reply_to(message, f"✅ Кошелек привязан!\n💰 Баланс: {balance:,.0f} LADYS\n👤 Статус: Обычный игрок.\nДля Holder нужно 10,000,000 LADYS.", parse_mode='Markdown')
-            
     except Exception as e:
         print(f"Ошибка LADYS: {e}")
         bot.reply_to(message, "❌ Ошибка при запросе к блокчейну. Попробуйте позже.")
 
-# --- ПРАВОВАЯ ИНФОРМАЦИЯ ---
+# --- ОСТАЛЬНЫЕ ФУНКЦИИ ---
 @bot.callback_query_handler(func=lambda call: call.data == "legal")
 def callback_legal(call):
     text = (
@@ -360,7 +351,6 @@ def callback_legal(call):
     markup.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="back_to_menu"))
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
 
-# --- FAQ ---
 @bot.callback_query_handler(func=lambda call: call.data == "faq")
 def callback_faq(call):
     text = (
@@ -375,7 +365,7 @@ def callback_faq(call):
         "4. Что такое SFP?\n"
         "Это внутренняя игровая валюта. Её нельзя купить, её можно только заработать.\n\n"
         "5. Как вывести SFP?\n"
-        "Нажми «💸 Вывод», укажи TON-кошелек и сумму (мин. 10 000 SFP). Заявка обрабатывается вручную. Комиссия 10%.\n\n"
+        "Нажми «💸 Вывод», укажи TON-кошелек и сумму (мин. 10 000 SFP). Заявка обрабатывается вручную. Комиссия 15% (5% для Holder).\n\n"
         "6. Как купить буст или скин?\n"
         "Зайди в «🛒 Магазин». Там можно купить ускоритель за SFP или за Telegram Stars, а также скины (навсегда).\n\n"
         "7. Почему меня забанили?\n"
@@ -383,13 +373,14 @@ def callback_faq(call):
         "8. Где посмотреть реферальную ссылку?\n"
         "Нажми «🤝 Пригласить друга». Ты получаешь 10% от добычи каждого приглашенного друга.\n\n"
         "9. Что такое пассивный доход?\n"
-        "Это бонус для ранга «Инвестор» (от 10 000 SFP). Нажми «🏦 Собрать доход» в магазине, чтобы забрать накопленное (макс. за 24 часа)."
+        "Это бонус для ранга «Инвестор» (от 10 000 SFP). Нажми «🏦 Собрать доход» в магазине, чтобы забрать накопленное (макс. за 24 часа).\n\n"
+        "10. Что такое LADYS Holder?\n"
+        "Привяжи Ethereum-кошелек с 10 млн LADYS в меню «💎 LADYS Holder» и получи скидку 5% на вывод навсегда."
     )
     markup = types.InlineKeyboardMarkup()
     markup.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="back_to_menu"))
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
 
-# --- ПОДДЕРЖКА ---
 @bot.callback_query_handler(func=lambda call: call.data == "support")
 def callback_support(call):
     msg = bot.send_message(call.message.chat.id, "📩 Напиши свой вопрос или предложение:\n(Он будет отправлен администратору. Не забудь указать детали, если это баг.)")
@@ -398,7 +389,6 @@ def callback_support(call):
 def process_support_message(m):
     user_id = m.from_user.id
     nick = get_nickname(user_id) or f"ID: {user_id}"
-    
     if admin_id:
         admin_text = (
             f"📩 Новое сообщение в поддержку!\n"
@@ -429,17 +419,14 @@ def admin_reply_to_support(message):
         except Exception as e:
             bot.send_message(admin_id, f"❌ Ошибка при отправке ответа: {e}")
 
-# --- ЖЕСТКОЕ СОГЛАШЕНИЕ ---
 @bot.callback_query_handler(func=lambda call: call.data == "agree_terms")
 def callback_agree(call):
     user_id = call.from_user.id
     set_agreed(user_id)
     bot.answer_callback_query(call.id, "✅ Согласие принято! Добро пожаловать.")
-    
     balance = get_balance(user_id)
     rank = get_rank(balance)
     nick = get_nickname(user_id) or "Игрок"
-    
     text = (
         f"👋 Добро пожаловать в FocusMine!\n\n"
         f"Твой фокус — твой заработок.\n\n"
@@ -485,12 +472,13 @@ def start(m):
     
     text = (
         f"👋 Добро пожаловать в FocusMine!\n\n"
-        f"Твой фокус — твой заработок. Удерживай внимание, майни SFP и приглашай друзей.\n\n"
+        f"Твой фокус — твой заработок. Удерживай внимание, майни SFP и приглашай друзей.\n"
+        f"💎 **Привяжи кошелек LADYS в меню и получи статус Holder!**\n\n"
         f"👤 Твой ник: {nick}\n"
         f"🏅 Твой ранг: {rank}\n"
         f"💰 Твой баланс: {balance:.1f} SFP"
     )
-    bot.send_message(m.chat.id, text, reply_markup=get_main_menu(m.from_user.id))
+    bot.send_message(m.chat.id, text, reply_markup=get_main_menu(m.from_user.id), parse_mode='Markdown')
 
 @bot.callback_query_handler(func=lambda call: call.data == "profile")
 def callback_profile(call):
@@ -504,7 +492,6 @@ def callback_profile(call):
     skin_emoji = get_skin_emoji(get_skin(user_id))
     nick = get_nickname(user_id) or "Не задан"
     wallet, is_holder = get_ladys_info(user_id)
-    
     ladys_status = "👑 Holder" if is_holder else "Нет"
     
     text = (
@@ -532,15 +519,12 @@ def callback_change_nick(call):
 def process_new_nick(m):
     new_nick = m.text.strip()
     user_id = m.from_user.id
-    
     if not re.match(r"^[a-zA-Z0-9_]{3,15}$", new_nick):
         bot.send_message(m.chat.id, "❌ Ник должен быть от 3 до 15 символов. Разрешены только английские буквы, цифры и _.")
         return
-        
     if check_nickname_exists(new_nick):
         bot.send_message(m.chat.id, "❌ Этот ник уже занят. Придумай другой.")
         return
-        
     set_nickname(user_id, new_nick)
     bot.send_message(m.chat.id, f"✅ Отлично! Твой новый ник: {new_nick}", reply_markup=get_main_menu(user_id))
 
@@ -581,6 +565,7 @@ def callback_shop(call):
     user_id = call.from_user.id
     balance = get_balance(user_id)
     current_skin = get_skin(user_id)
+    wallet_ladys, is_holder = get_ladys_info(user_id)
     
     text = (
         f"🛒 Магазин FocusMine\n"
@@ -601,6 +586,11 @@ def callback_shop(call):
     markup.add(types.InlineKeyboardButton("⚡️ Купить Буст (500 SFP)", callback_data="buy_boost"))
     markup.add(types.InlineKeyboardButton("⭐️ Купить Буст (50 Stars)", callback_data="buy_boost_stars"))
     
+    if not is_holder:
+        markup.add(types.InlineKeyboardButton("💎 Купить статус Holder (300 Stars)", callback_data="buy_holder_stars"))
+    else:
+        markup.add(types.InlineKeyboardButton("👑 Вы Holder (скидка 5% на вывод)", callback_data="noop"))
+        
     if balance >= 10000:
         markup.add(types.InlineKeyboardButton("🏦 Собрать доход", callback_data="collect_income"))
         
@@ -614,6 +604,10 @@ def callback_shop(call):
     markup.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="back_to_menu"))
     
     bot.edit_message_text(text, call.message.chat.id, call.message.message_id, reply_markup=markup)
+
+@bot.callback_query_handler(func=lambda call: call.data == "noop")
+def callback_noop(call):
+    bot.answer_callback_query(call.id, "Вы уже являетесь Holder!")
 
 @bot.callback_query_handler(func=lambda call: call.data == "buy_boost")
 def callback_buy_boost(call):
@@ -640,6 +634,20 @@ def callback_buy_boost_stars(call):
     )
     bot.answer_callback_query(call.id)
 
+@bot.callback_query_handler(func=lambda call: call.data == "buy_holder_stars")
+def callback_buy_holder_stars(call):
+    prices = [types.LabeledPrice(label="Статус Holder (навсегда)", amount=300)]
+    bot.send_invoice(
+        chat_id=call.message.chat.id,
+        title="Статус Holder",
+        description="Скидка 5% на все выводы средств навсегда!",
+        invoice_payload="holder_300stars",
+        provider_token="",
+        currency="XTR",
+        prices=prices
+    )
+    bot.answer_callback_query(call.id)
+
 @bot.pre_checkout_query_handler(func=lambda query: True)
 def checkout(pre_checkout_query):
     bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
@@ -647,9 +655,16 @@ def checkout(pre_checkout_query):
 @bot.message_handler(content_types=['successful_payment'])
 def got_payment(message):
     user_id = message.from_user.id
-    set_boost_end_time(user_id, int(time.time()) + 3600)
-    bot.send_message(message.chat.id, "🎉 Оплата прошла успешно! Твой буст x2 активирован на 1 час.")
-    bot.send_message(admin_id, f"💰 Пользователь {user_id} купил буст за 50 Stars!")
+    payload = message.successful_payment.invoice_payload
+    
+    if payload == "boost_x2_50stars":
+        set_boost_end_time(user_id, int(time.time()) + 3600)
+        bot.send_message(message.chat.id, "🎉 Оплата прошла успешно! Твой буст x2 активирован на 1 час.")
+        bot.send_message(admin_id, f"💰 Пользователь {user_id} купил буст за 50 Stars!")
+    elif payload == "holder_300stars":
+        save_ladys_wallet(user_id, "STARS_PURCHASE", True)
+        bot.send_message(message.chat.id, "👑 Оплата прошла! Ты получил статус Holder. Теперь комиссия на вывод — 5%.")
+        bot.send_message(admin_id, f"💰 Пользователь {user_id} купил статус Holder за 300 Stars!")
 
 @bot.callback_query_handler(func=lambda call: call.data == "collect_income")
 def callback_collect_income(call):
@@ -671,7 +686,6 @@ def callback_buy_skin(call):
     if get_skin(user_id) == skin:
         bot.answer_callback_query(call.id, "У тебя уже надет этот скин!", show_alert=True)
         return
-        
     if get_balance(user_id) >= price:
         update_balance(user_id, -price)
         set_skin(user_id, skin)
@@ -729,15 +743,13 @@ def process_withdraw_amount(m, wallet):
             bot.send_message(m.chat.id, "❌ Неверная сумма. Минимум 10 000 SFP.")
             return
         
-        # ПРОВЕРЯЕМ СТАТУС ХОЛДЕРА
         wallet_ladys, is_holder = get_ladys_info(user_id)
         
-        # Считаем комиссию
         if is_holder:
-            fee_percent = 0.05 # 5% для Холдеров
+            fee_percent = 0.05
             fee_text = "5% (Скидка Holder)"
         else:
-            fee_percent = 0.15 # 15% для обычных
+            fee_percent = 0.15
             fee_text = "15% (Стандартная)"
             
         fee = amount * fee_percent
@@ -814,10 +826,14 @@ def claim():
                 
                 referrer = get_referrer(user_id)
                 if referrer and referrer != user_id:
-                    ref_bonus = int(final_points * 0.10)
+                    ref_wallet, ref_is_holder = get_ladys_info(referrer)
+                    ref_percent = 0.15 if ref_is_holder else 0.10
+                    
+                    ref_bonus = int(final_points * ref_percent)
                     if ref_bonus > 0:
                         update_balance(referrer, ref_bonus)
-                        try: bot.send_message(referrer, f"💸 Реферал намайнил {final_points:.1f} SFP. Тебе +{ref_bonus} SFP.")
+                        try: 
+                            bot.send_message(referrer, f"💸 Реферал намайнил {final_points:.1f} SFP. Тебе +{ref_bonus} SFP (бонус Holder!).")
                         except: pass
             else:
                 ban_user(user_id)
